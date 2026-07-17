@@ -5,6 +5,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .comparator import ComparisonEntry, compare_directories
+from .config import load_config, save_config
 from .file_ops import delete_files, move_files
 from .hashing import HashCache
 from .logging import logger
@@ -159,6 +160,22 @@ class DupsApp:
         self.right.tree.bind(
             "<Double-1>", lambda event: self.on_double_click(self.right, event)
         )
+
+        self._load_remembered_folders()
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def _load_remembered_folders(self) -> None:
+        """Pre-populate both columns from the remembered config, without scanning."""
+        left, right = load_config()
+        if left is not None:
+            self.set_folder(self.left, left)
+        if right is not None:
+            self.set_folder(self.right, right)
+
+    def on_close(self) -> None:
+        """Remember the current folder selections, then close the window."""
+        save_config(self.left.root_path, self.right.root_path)
+        self.root.destroy()
 
     def on_browse(self, column: DirectoryColumn) -> None:
         """Open a folder picker and store the chosen folder on `column`."""

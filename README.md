@@ -31,6 +31,10 @@ starting folders for the left and right columns:
 uv run dedupe [left-folder] [right-folder]
 ```
 
+The left/right folders you had selected are remembered in `~/.deduperc`
+when you close the window, and pre-filled (without automatically scanning)
+the next time you launch the app.
+
 ## Test
 
 ```bash

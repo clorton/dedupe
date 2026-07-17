@@ -224,3 +224,67 @@ def test_refresh_shows_appledouble_files_when_option_disabled(tk_root, tmp_path,
 
     assert set(app.left.tree.get_children()) == {"photo.jpg", "._photo.jpg"}
     assert set(app.right.tree.get_children()) == {"photo.jpg", "._photo.jpg"}
+
+
+def test_dupsapp_init_loads_remembered_folders_without_scanning(tk_root, tmp_path, monkeypatch):
+    """Given a remembered config with both folders present,
+    when DupsApp is constructed,
+    then both columns' root_path/path_var are set from it, but neither
+    tree is populated (construction must not trigger a scan)."""
+    left_dir = tmp_path / "left"
+    right_dir = tmp_path / "right"
+    left_dir.mkdir()
+    right_dir.mkdir()
+    monkeypatch.setattr(gui_module, "load_config", lambda: (left_dir, right_dir))
+
+    app = DupsApp(tk_root)
+
+    assert app.left.root_path == left_dir
+    assert app.right.root_path == right_dir
+    assert app.left.path_var.get() == str(left_dir)
+    assert app.right.path_var.get() == str(right_dir)
+    assert app.left.tree.get_children() == ()
+    assert app.right.tree.get_children() == ()
+
+
+def test_dupsapp_init_leaves_folders_unset_when_no_remembered_config(tk_root):
+    """Given no remembered config (the tk_root fixture's default stub
+    behaves like a first run with no ~/.deduperc yet),
+    when DupsApp is constructed,
+    then both columns' root_path remain None."""
+    app = DupsApp(tk_root)
+
+    assert app.left.root_path is None
+    assert app.right.root_path is None
+
+
+def test_on_close_saves_current_folders_and_destroys_window(tk_root, tmp_path, monkeypatch):
+    """Given both columns have folders selected,
+    when on_close is called (as triggered by the window's close button),
+    then the current folders are saved and the window is destroyed."""
+    app = DupsApp(tk_root)
+    app.left.root_path = tmp_path / "left"
+    app.right.root_path = tmp_path / "right"
+    mock_save = Mock()
+    monkeypatch.setattr(gui_module, "save_config", mock_save)
+    mock_destroy = Mock()
+    monkeypatch.setattr(tk_root, "destroy", mock_destroy)
+
+    app.on_close()
+
+    mock_save.assert_called_once_with(tmp_path / "left", tmp_path / "right")
+    mock_destroy.assert_called_once()
+
+
+def test_on_close_saves_none_for_unset_folders(tk_root, monkeypatch):
+    """Given neither column has a folder selected,
+    when on_close is called,
+    then the current (None) folders are still saved without raising."""
+    app = DupsApp(tk_root)
+    mock_save = Mock()
+    monkeypatch.setattr(gui_module, "save_config", mock_save)
+    monkeypatch.setattr(tk_root, "destroy", Mock())
+
+    app.on_close()
+
+    mock_save.assert_called_once_with(None, None)
