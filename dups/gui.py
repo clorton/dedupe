@@ -1,0 +1,201 @@
+"""Tkinter GUI for comparing two directories and reconciling duplicate files."""
+
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from .comparator import ComparisonEntry, compare_directories
+from .file_ops import delete_files, move_files
+from .logging import logger
+from .scanner import scan_directory
+
+
+class DirectoryColumn:
+    """Widgets and state for one side (folder) of the comparison.
+
+    Attributes:
+        title: Display name for this column (e.g. "Left folder").
+        frame: The `ttk.Frame` containing this column's widgets.
+        tree: The `ttk.Treeview` listing this folder's files.
+        root_path: The folder currently selected for this column, or `None`.
+        entries: Mapping of relative path to the latest `ComparisonEntry`
+            for that path, populated by `populate`.
+    """
+
+    def __init__(self, parent: tk.Widget, title: str) -> None:
+        self.title = title
+        self.root_path: Path | None = None
+        self.entries: dict[str, ComparisonEntry] = {}
+
+        self.frame = ttk.Frame(parent)
+
+        header = ttk.Frame(self.frame)
+        header.pack(fill="x")
+        ttk.Label(header, text=title, font=("TkDefaultFont", 10, "bold")).pack(
+            side="top", anchor="w"
+        )
+        self.path_var = tk.StringVar(value="(no folder selected)")
+        self.browse_button = ttk.Button(header, text="Browse...")
+        self.browse_button.pack(side="left")
+        ttk.Label(header, textvariable=self.path_var).pack(side="left", padx=6)
+
+        tree_frame = ttk.Frame(self.frame)
+        tree_frame.pack(fill="both", expand=True, pady=(4, 4))
+        self.tree = ttk.Treeview(
+            tree_frame, columns=("path", "match"), show="headings", selectmode="extended"
+        )
+        self.tree.heading("path", text="Relative Path")
+        self.tree.heading("match", text="Match")
+        self.tree.column("match", width=80, anchor="center", stretch=False)
+        scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="left", fill="y")
+
+        button_row = ttk.Frame(self.frame)
+        button_row.pack(fill="x")
+        self.select_matching_button = ttk.Button(button_row, text="Select Matching")
+        self.select_unmatched_button = ttk.Button(button_row, text="Select Unmatched")
+        self.delete_button = ttk.Button(button_row, text="Delete Selected")
+        self.move_button = ttk.Button(button_row, text="Move Selected to Other Folder")
+        for button in (
+            self.select_matching_button,
+            self.select_unmatched_button,
+            self.delete_button,
+            self.move_button,
+        ):
+            button.pack(side="left", padx=2, pady=2)
+
+        self.select_matching_button.configure(command=lambda: self.select_by_match(True))
+        self.select_unmatched_button.configure(command=lambda: self.select_by_match(False))
+
+    def select_by_match(self, has_match: bool) -> None:
+        """Select every row whose match state equals `has_match`."""
+        matching_iids = [
+            relative_path
+            for relative_path, entry in self.entries.items()
+            if entry.has_match is has_match
+        ]
+        self.tree.selection_set(matching_iids)
+
+    def populate(self, entries: list[ComparisonEntry]) -> None:
+        """Replace the tree's contents with the given comparison entries."""
+        self.tree.delete(*self.tree.get_children())
+        self.entries = {entry.relative_path: entry for entry in entries}
+        for entry in entries:
+            match_text = "Match" if entry.has_match else "No match"
+            self.tree.insert(
+                "", "end", iid=entry.relative_path, values=(entry.relative_path, match_text)
+            )
+
+    def selected_paths(self) -> list[Path]:
+        """Return the absolute paths of the currently selected rows."""
+        return [self.entries[iid].absolute_path for iid in self.tree.selection()]
+
+
+class DupsApp:
+    """Top-level application wiring folder pickers, scanning, and file actions together."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        root.title("dups - duplicate file finder")
+
+        self.recurse_var = tk.BooleanVar(value=False)
+
+        top_frame = ttk.Frame(root)
+        top_frame.pack(fill="x", padx=8, pady=8)
+        ttk.Checkbutton(
+            top_frame, text="Recurse into subfolders", variable=self.recurse_var
+        ).pack(side="left")
+        ttk.Button(top_frame, text="Go", command=self.on_go).pack(side="left", padx=8)
+
+        columns_frame = ttk.Frame(root)
+        columns_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        self.left = DirectoryColumn(columns_frame, "Left folder")
+        self.right = DirectoryColumn(columns_frame, "Right folder")
+        self.left.frame.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        self.right.frame.pack(side="left", fill="both", expand=True, padx=(4, 0))
+
+        self.left.browse_button.configure(command=lambda: self.on_browse(self.left))
+        self.right.browse_button.configure(command=lambda: self.on_browse(self.right))
+        self.left.delete_button.configure(command=lambda: self.on_delete(self.left))
+        self.right.delete_button.configure(command=lambda: self.on_delete(self.right))
+        self.left.move_button.configure(command=lambda: self.on_move(self.left, self.right))
+        self.right.move_button.configure(command=lambda: self.on_move(self.right, self.left))
+
+    def on_browse(self, column: DirectoryColumn) -> None:
+        """Open a folder picker and store the chosen folder on `column`."""
+        chosen = filedialog.askdirectory(title=f"Select {column.title}")
+        if not chosen:
+            return
+        column.root_path = Path(chosen)
+        column.path_var.set(chosen)
+        logger.info("Selected %s: %s", column.title, chosen)
+
+    def on_go(self) -> None:
+        """Validate both folders are selected, then scan and compare them."""
+        if self.left.root_path is None or self.right.root_path is None:
+            messagebox.showerror("dups", "Please select both folders first.")
+            return
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Re-scan both selected folders and repopulate both columns' trees."""
+        assert self.left.root_path is not None
+        assert self.right.root_path is not None
+        recurse = self.recurse_var.get()
+        try:
+            left_scan = scan_directory(self.left.root_path, recurse=recurse)
+            right_scan = scan_directory(self.right.root_path, recurse=recurse)
+        except (FileNotFoundError, NotADirectoryError) as error:
+            messagebox.showerror("dups", f"Could not scan folder: {error}")
+            return
+        left_entries, right_entries = compare_directories(left_scan, right_scan)
+        self.left.populate(left_entries)
+        self.right.populate(right_entries)
+
+    def on_delete(self, column: DirectoryColumn) -> None:
+        """Delete the selected files in `column`, after user confirmation."""
+        paths = column.selected_paths()
+        if not paths:
+            return
+        if not messagebox.askyesno(
+            "Confirm delete",
+            f"Delete {len(paths)} selected file(s) from {column.title}? "
+            "This cannot be undone.",
+        ):
+            return
+        try:
+            delete_files(paths)
+        except OSError as error:
+            messagebox.showerror("dups", f"Could not delete file: {error}")
+        self.refresh()
+
+    def on_move(self, column: DirectoryColumn, other: DirectoryColumn) -> None:
+        """Move the selected files in `column` into `other`'s folder."""
+        paths = column.selected_paths()
+        if not paths:
+            return
+        assert column.root_path is not None
+        assert other.root_path is not None
+        try:
+            skipped = move_files(paths, column.root_path, other.root_path)
+        except OSError as error:
+            messagebox.showerror("dups", f"Could not move file: {error}")
+            self.refresh()
+            return
+        if skipped:
+            messagebox.showwarning(
+                "dups",
+                f"{len(skipped)} file(s) were not moved because a file with the same "
+                "relative path already exists in the destination folder.",
+            )
+        self.refresh()
+
+
+def main() -> None:
+    """Launch the dups GUI application."""
+    root = tk.Tk()
+    DupsApp(root)
+    root.mainloop()
