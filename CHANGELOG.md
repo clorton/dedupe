@@ -5,3 +5,4 @@
 - 🔧 Set up `dups` package layout (`dups/__init__.py`, `dups/logging.py`), `tests/` directory, `pytest` dev dependency, and pytest `pythonpath` config so tests can import the package.
 - 📝 Added project README with setup/run/test instructions.
 - ✨🧪 Added `dups.hashing.hash_file`, a streamed BLAKE2b content hash for duplicate detection, with tests covering identical/different content, empty files, multi-chunk files, and missing-path/directory error cases.
+- ✨🧪 Added `dups.scanner.scan_directory`, mapping files to relative-path keys with an optional recurse flag, with tests covering flat/nested scans, recurse on/off, empty directories, and missing-path/not-a-directory error cases.
