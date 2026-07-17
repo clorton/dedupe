@@ -9,7 +9,7 @@ from .file_ops import delete_files, move_files
 from .hashing import HashCache
 from .logging import logger
 from .os_open import open_in_os
-from .scanner import scan_directory
+from .scanner import exclude_appledouble, scan_directory
 
 
 class DirectoryColumn:
@@ -112,6 +112,7 @@ class DupsApp:
         root.title("dups - duplicate file finder")
 
         self.recurse_var = tk.BooleanVar(value=False)
+        self.hide_appledouble_var = tk.BooleanVar(value=True)
         self.progress_var = tk.DoubleVar(value=0.0)
         self.status_var = tk.StringVar(value="")
         self.hash_cache = HashCache()
@@ -121,6 +122,11 @@ class DupsApp:
         ttk.Checkbutton(
             top_frame, text="Recurse into subfolders", variable=self.recurse_var
         ).pack(side="left")
+        ttk.Checkbutton(
+            top_frame,
+            text="Hide macOS metadata files (._*)",
+            variable=self.hide_appledouble_var,
+        ).pack(side="left", padx=(8, 0))
         ttk.Button(top_frame, text="Go", command=self.on_go).pack(side="left", padx=8)
         self.progress_bar = ttk.Progressbar(
             top_frame,
@@ -214,6 +220,10 @@ class DupsApp:
             self.status_var.set("")
             messagebox.showerror("dups", f"Could not scan folder: {error}")
             return
+
+        if self.hide_appledouble_var.get():
+            left_scan = exclude_appledouble(left_scan)
+            right_scan = exclude_appledouble(right_scan)
 
         def report_progress(files_hashed: int, files_to_hash: int) -> None:
             percent = (files_hashed / files_to_hash * 100) if files_to_hash else 100

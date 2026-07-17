@@ -180,3 +180,47 @@ def test_on_double_click_on_empty_area_does_nothing(tk_root, monkeypatch):
     app.on_double_click(app.left, SimpleNamespace(y=10000))
 
     mock_open.assert_not_called()
+
+
+def _make_folder_with_appledouble_file(tmp_path, name):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "photo.jpg").write_bytes(b"real content")
+    (folder / "._photo.jpg").write_bytes(b"appledouble sidecar")
+    return folder
+
+
+def test_refresh_hides_appledouble_files_by_default(tk_root, tmp_path, monkeypatch):
+    """Given folders each containing a real file and its AppleDouble sidecar,
+    when refresh is called with the default hide-metadata-files option (on),
+    then only the real files appear in either column's tree.
+
+    Note: refresh() calls root.update_idletasks() to repaint progress as it
+    goes; repeatedly pumping the real Tk event loop across many tests in
+    this suite was found to eventually hang the process (same root cause as
+    the earlier bbox()/deiconify() issue), so it's stubbed out here."""
+    monkeypatch.setattr(tk_root, "update_idletasks", lambda: None)
+    app = DupsApp(tk_root)
+    app.left.root_path = _make_folder_with_appledouble_file(tmp_path, "left")
+    app.right.root_path = _make_folder_with_appledouble_file(tmp_path, "right")
+
+    app.refresh()
+
+    assert set(app.left.tree.get_children()) == {"photo.jpg"}
+    assert set(app.right.tree.get_children()) == {"photo.jpg"}
+
+
+def test_refresh_shows_appledouble_files_when_option_disabled(tk_root, tmp_path, monkeypatch):
+    """Given folders each containing a real file and its AppleDouble sidecar,
+    when the hide-metadata-files option is turned off and refresh is called,
+    then both the real file and its sidecar appear in either column's tree."""
+    monkeypatch.setattr(tk_root, "update_idletasks", lambda: None)
+    app = DupsApp(tk_root)
+    app.left.root_path = _make_folder_with_appledouble_file(tmp_path, "left")
+    app.right.root_path = _make_folder_with_appledouble_file(tmp_path, "right")
+    app.hide_appledouble_var.set(False)
+
+    app.refresh()
+
+    assert set(app.left.tree.get_children()) == {"photo.jpg", "._photo.jpg"}
+    assert set(app.right.tree.get_children()) == {"photo.jpg", "._photo.jpg"}

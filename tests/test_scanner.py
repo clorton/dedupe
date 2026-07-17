@@ -7,9 +7,11 @@ absolute ones. A failure here means files could be silently omitted from
 comparison or mislabeled.
 """
 
+from pathlib import Path
+
 import pytest
 
-from dups.scanner import scan_directory
+from dups.scanner import exclude_appledouble, is_appledouble_file, scan_directory
 
 
 def test_scan_directory_flat_finds_direct_files(tmp_path):
@@ -82,3 +84,55 @@ def test_scan_directory_file_path_raises_not_a_directory(tmp_path):
 
     with pytest.raises(NotADirectoryError):
         scan_directory(file_path)
+
+
+def test_is_appledouble_file_true_for_dot_underscore_prefix(tmp_path):
+    """Given a filename prefixed with `._`,
+    when is_appledouble_file is called,
+    then it returns True."""
+    assert is_appledouble_file(tmp_path / "._photo.jpg") is True
+
+
+def test_is_appledouble_file_false_for_normal_filename(tmp_path):
+    """Given a normal filename,
+    when is_appledouble_file is called,
+    then it returns False."""
+    assert is_appledouble_file(tmp_path / "photo.jpg") is False
+
+
+def test_is_appledouble_file_false_for_other_dotfiles(tmp_path):
+    """Given a hidden dotfile that is not an AppleDouble sidecar (doesn't
+    start with the two-character `._` prefix),
+    when is_appledouble_file is called,
+    then it returns False, confirming the check doesn't over-match plain
+    hidden files like `.gitignore`."""
+    assert is_appledouble_file(tmp_path / ".gitignore") is False
+
+
+def test_exclude_appledouble_removes_only_sidecar_entries():
+    """Given a mapping with both AppleDouble sidecar files and real files,
+    when exclude_appledouble is called,
+    then only the real files remain."""
+    files = {
+        "photo.jpg": Path("/root/photo.jpg"),
+        "._photo.jpg": Path("/root/._photo.jpg"),
+        "notes.txt": Path("/root/notes.txt"),
+    }
+
+    result = exclude_appledouble(files)
+
+    assert set(result.keys()) == {"photo.jpg", "notes.txt"}
+
+
+def test_exclude_appledouble_does_not_mutate_input():
+    """Given a mapping containing an AppleDouble sidecar file,
+    when exclude_appledouble is called,
+    then the original mapping is left unchanged."""
+    files = {
+        "photo.jpg": Path("/root/photo.jpg"),
+        "._photo.jpg": Path("/root/._photo.jpg"),
+    }
+
+    exclude_appledouble(files)
+
+    assert set(files.keys()) == {"photo.jpg", "._photo.jpg"}
