@@ -6,3 +6,4 @@
 - 📝 Added project README with setup/run/test instructions.
 - ✨🧪 Added `dups.hashing.hash_file`, a streamed BLAKE2b content hash for duplicate detection, with tests covering identical/different content, empty files, multi-chunk files, and missing-path/directory error cases.
 - ✨🧪 Added `dups.scanner.scan_directory`, mapping files to relative-path keys with an optional recurse flag, with tests covering flat/nested scans, recurse on/off, empty directories, and missing-path/not-a-directory error cases.
+- ✨🧪 Added `dups.comparator.compare_directories`, matching files by content hash (not filename), with a size-based pre-filter to avoid hashing files that cannot possibly match. Tests cover content-based matching regardless of name, same-name-different-content non-matches, unique files, sort order, empty directories, and that the size pre-filter actually skips hashing unmatched-size files.
