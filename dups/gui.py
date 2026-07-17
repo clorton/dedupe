@@ -101,6 +101,8 @@ class DupsApp:
         root.title("dups - duplicate file finder")
 
         self.recurse_var = tk.BooleanVar(value=False)
+        self.progress_var = tk.DoubleVar(value=0.0)
+        self.status_var = tk.StringVar(value="")
 
         top_frame = ttk.Frame(root)
         top_frame.pack(fill="x", padx=8, pady=8)
@@ -108,6 +110,16 @@ class DupsApp:
             top_frame, text="Recurse into subfolders", variable=self.recurse_var
         ).pack(side="left")
         ttk.Button(top_frame, text="Go", command=self.on_go).pack(side="left", padx=8)
+        self.progress_bar = ttk.Progressbar(
+            top_frame,
+            orient="horizontal",
+            mode="determinate",
+            maximum=100,
+            variable=self.progress_var,
+            length=200,
+        )
+        self.progress_bar.pack(side="left", padx=8)
+        ttk.Label(top_frame, textvariable=self.status_var).pack(side="left", padx=8)
 
         columns_frame = ttk.Frame(root)
         columns_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -145,19 +157,43 @@ class DupsApp:
         self.refresh()
 
     def refresh(self) -> None:
-        """Re-scan both selected folders and repopulate both columns' trees."""
+        """Re-scan both selected folders and repopulate both columns' trees.
+
+        Drives `self.progress_bar` and `self.status_var` so the user has
+        graphical feedback while scanning and hashing are in progress.
+        """
         assert self.left.root_path is not None
         assert self.right.root_path is not None
         recurse = self.recurse_var.get()
+
+        self.progress_var.set(0)
+        self.status_var.set("Scanning...")
+        self.root.update_idletasks()
         try:
             left_scan = scan_directory(self.left.root_path, recurse=recurse)
             right_scan = scan_directory(self.right.root_path, recurse=recurse)
         except (FileNotFoundError, NotADirectoryError) as error:
+            self.status_var.set("")
             messagebox.showerror("dups", f"Could not scan folder: {error}")
             return
-        left_entries, right_entries = compare_directories(left_scan, right_scan)
+
+        def report_progress(files_hashed: int, files_to_hash: int) -> None:
+            percent = (files_hashed / files_to_hash * 100) if files_to_hash else 100
+            if percent != self.progress_var.get():
+                self.progress_var.set(percent)
+                self.status_var.set(f"Comparing files... {files_hashed}/{files_to_hash}")
+                self.root.update_idletasks()
+
+        left_entries, right_entries = compare_directories(
+            left_scan, right_scan, on_progress=report_progress
+        )
         self.left.populate(left_entries)
         self.right.populate(right_entries)
+        self.progress_var.set(100)
+        self.status_var.set(
+            f"Done: {len(left_entries)} file(s) on the left, "
+            f"{len(right_entries)} file(s) on the right."
+        )
 
     def on_delete(self, column: DirectoryColumn) -> None:
         """Delete the selected files in `column`, after user confirmation."""

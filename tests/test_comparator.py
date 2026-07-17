@@ -121,3 +121,53 @@ def test_compare_directories_skips_hashing_files_with_unique_sizes(tmp_path, mon
     assert left_root / "uniquely_sized.txt" not in hashed_paths
     assert left_root / "collides.txt" in hashed_paths
     assert right_root / "other_collides.txt" in hashed_paths
+
+
+def test_compare_directories_reports_progress_for_each_hashed_file(tmp_path):
+    """Given two files that will each be hashed (their sizes collide),
+    when compare_directories is called with an on_progress callback,
+    then the callback fires once per hashed file, with a strictly
+    increasing count and a constant total equal to the number of files
+    actually hashed."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "a.txt").write_bytes(b"same size a")
+    (right_root / "b.txt").write_bytes(b"same size b")
+
+    calls: list[tuple[int, int]] = []
+    compare_directories(
+        scan_directory(left_root),
+        scan_directory(right_root),
+        on_progress=lambda current, total: calls.append((current, total)),
+    )
+
+    assert calls == [(1, 2), (2, 2)]
+
+
+def test_compare_directories_does_not_report_progress_for_unhashed_files(tmp_path):
+    """Given files whose sizes have no counterpart on the other side (so they
+    are never hashed),
+    when compare_directories is called with an on_progress callback,
+    then the callback is never invoked."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "only_left.txt").write_bytes(b"unique to left")
+    (right_root / "only_right.txt").write_bytes(b"unique to right, longer")
+
+    calls: list[tuple[int, int]] = []
+    compare_directories(
+        scan_directory(left_root),
+        scan_directory(right_root),
+        on_progress=lambda current, total: calls.append((current, total)),
+    )
+
+    assert calls == []
+
+
+def test_compare_directories_without_on_progress_does_not_raise(tmp_path):
+    """Given the default call with no on_progress callback,
+    when files are hashed,
+    then compare_directories completes without raising."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "a.txt").write_bytes(b"content")
+    (right_root / "a.txt").write_bytes(b"content")
+
+    compare_directories(scan_directory(left_root), scan_directory(right_root))

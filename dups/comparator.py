@@ -1,5 +1,6 @@
 """Comparison logic that determines which files in two scanned directories share content."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +29,10 @@ class ComparisonEntry:
 
 
 def compare_directories(
-    left: dict[str, Path], right: dict[str, Path]
+    left: dict[str, Path],
+    right: dict[str, Path],
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[list[ComparisonEntry], list[ComparisonEntry]]:
     """Compare two scanned directories by file content and flag matches.
 
@@ -44,6 +48,10 @@ def compare_directories(
     Args:
         left: Mapping of relative-path to absolute Path, e.g. from `scan_directory`.
         right: Mapping of relative-path to absolute Path, e.g. from `scan_directory`.
+        on_progress: If given, called as `on_progress(files_hashed, files_to_hash)`
+            after each file is hashed, so a caller (e.g. a GUI) can display
+            progress. `files_to_hash` is fixed for the whole call; `files_hashed`
+            counts up to it.
 
     Returns:
         A tuple `(left_entries, right_entries)`, each a list of `ComparisonEntry`
@@ -60,14 +68,27 @@ def compare_directories(
     right_sizes = {rel: path.stat().st_size for rel, path in right.items()}
     candidate_sizes = set(left_sizes.values()) & set(right_sizes.values())
 
-    left_hashes = {
-        rel: hash_file(path) for rel, path in left.items() if left_sizes[rel] in candidate_sizes
-    }
-    right_hashes = {
-        rel: hash_file(path)
-        for rel, path in right.items()
-        if right_sizes[rel] in candidate_sizes
-    }
+    left_to_hash = [
+        (rel, path) for rel, path in left.items() if left_sizes[rel] in candidate_sizes
+    ]
+    right_to_hash = [
+        (rel, path) for rel, path in right.items() if right_sizes[rel] in candidate_sizes
+    ]
+    files_to_hash = len(left_to_hash) + len(right_to_hash)
+    files_hashed = 0
+
+    def hash_all(pairs: list[tuple[str, Path]]) -> dict[str, str]:
+        nonlocal files_hashed
+        hashes = {}
+        for rel, path in pairs:
+            hashes[rel] = hash_file(path)
+            files_hashed += 1
+            if on_progress is not None:
+                on_progress(files_hashed, files_to_hash)
+        return hashes
+
+    left_hashes = hash_all(left_to_hash)
+    right_hashes = hash_all(right_to_hash)
 
     left_hash_set = set(left_hashes.values())
     right_hash_set = set(right_hashes.values())
