@@ -8,6 +8,7 @@ from .comparator import ComparisonEntry, compare_directories
 from .file_ops import delete_files, move_files
 from .hashing import HashCache
 from .logging import logger
+from .os_open import open_in_os
 from .scanner import scan_directory
 
 
@@ -38,6 +39,8 @@ class DirectoryColumn:
         self.path_var = tk.StringVar(value="(no folder selected)")
         self.browse_button = ttk.Button(header, text="Browse...")
         self.browse_button.pack(side="left")
+        self.open_folder_button = ttk.Button(header, text="Open Folder")
+        self.open_folder_button.pack(side="left", padx=(4, 0))
         ttk.Label(header, textvariable=self.path_var).pack(side="left", padx=6)
 
         tree_frame = ttk.Frame(self.frame)
@@ -93,6 +96,13 @@ class DirectoryColumn:
         """Return the absolute paths of the currently selected rows."""
         return [self.entries[iid].absolute_path for iid in self.tree.selection()]
 
+    def entry_at_event(self, event: tk.Event) -> ComparisonEntry | None:
+        """Return the entry for the row under a mouse event, or `None` if none."""
+        row_id = self.tree.identify_row(event.y)
+        if not row_id:
+            return None
+        return self.entries.get(row_id)
+
 
 class DupsApp:
     """Top-level application wiring folder pickers, scanning, and file actions together."""
@@ -133,10 +143,16 @@ class DupsApp:
 
         self.left.browse_button.configure(command=lambda: self.on_browse(self.left))
         self.right.browse_button.configure(command=lambda: self.on_browse(self.right))
+        self.left.open_folder_button.configure(command=lambda: self.on_open_folder(self.left))
+        self.right.open_folder_button.configure(command=lambda: self.on_open_folder(self.right))
         self.left.delete_button.configure(command=lambda: self.on_delete(self.left))
         self.right.delete_button.configure(command=lambda: self.on_delete(self.right))
         self.left.move_button.configure(command=lambda: self.on_move(self.left, self.right))
         self.right.move_button.configure(command=lambda: self.on_move(self.right, self.left))
+        self.left.tree.bind("<Double-1>", lambda event: self.on_double_click(self.left, event))
+        self.right.tree.bind(
+            "<Double-1>", lambda event: self.on_double_click(self.right, event)
+        )
 
     def on_browse(self, column: DirectoryColumn) -> None:
         """Open a folder picker and store the chosen folder on `column`."""
@@ -150,6 +166,26 @@ class DupsApp:
         column.root_path = path
         column.path_var.set(str(path))
         logger.info("Selected %s: %s", column.title, path)
+
+    def on_open_folder(self, column: DirectoryColumn) -> None:
+        """Open `column`'s selected folder in the OS file manager (e.g. Finder)."""
+        if column.root_path is None:
+            messagebox.showerror("dups", "Please select a folder first.")
+            return
+        try:
+            open_in_os(column.root_path)
+        except OSError as error:
+            messagebox.showerror("dups", f"Could not open folder: {error}")
+
+    def on_double_click(self, column: DirectoryColumn, event: tk.Event) -> None:
+        """Open the double-clicked row's file with its OS default application."""
+        entry = column.entry_at_event(event)
+        if entry is None:
+            return
+        try:
+            open_in_os(entry.absolute_path)
+        except OSError as error:
+            messagebox.showerror("dups", f"Could not open file: {error}")
 
     def on_go(self) -> None:
         """Validate both folders are selected, then scan and compare them."""

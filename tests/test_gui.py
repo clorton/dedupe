@@ -9,9 +9,12 @@ destructive file operations.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import dups.gui as gui_module
 from dups.comparator import ComparisonEntry
-from dups.gui import DirectoryColumn
+from dups.gui import DirectoryColumn, DupsApp
 
 
 def _entry(relative_path: str, has_match: bool) -> ComparisonEntry:
@@ -85,3 +88,95 @@ def test_populate_clears_previous_rows(tk_root):
 
     assert set(column.tree.get_children()) == {"new.txt"}
     assert "old.txt" not in column.entries
+
+
+def test_entry_at_event_returns_entry_for_row_under_position(tk_root, monkeypatch):
+    """Given a populated column,
+    when entry_at_event is called for a position that identify_row resolves
+    to an existing row,
+    then it returns that row's ComparisonEntry.
+
+    Note: this stubs out `identify_row` rather than computing a real
+    on-screen bounding box via `bbox()`/`deiconify()`, since deiconifying a
+    Tk window in this environment can hang the process waiting on the
+    window server."""
+    column = DirectoryColumn(tk_root, "Left folder")
+    column.populate([_entry("a.txt", True)])
+    monkeypatch.setattr(column.tree, "identify_row", lambda y: "a.txt")
+
+    entry = column.entry_at_event(SimpleNamespace(y=0))
+
+    assert entry is not None
+    assert entry.relative_path == "a.txt"
+
+
+def test_entry_at_event_returns_none_for_empty_area(tk_root, monkeypatch):
+    """Given a populated column,
+    when entry_at_event is called for a position that identify_row resolves
+    to no row (an empty string),
+    then None is returned."""
+    column = DirectoryColumn(tk_root, "Left folder")
+    column.populate([_entry("a.txt", True)])
+    monkeypatch.setattr(column.tree, "identify_row", lambda y: "")
+
+    assert column.entry_at_event(SimpleNamespace(y=0)) is None
+
+
+def test_on_open_folder_without_root_path_shows_error_and_does_not_open(tk_root, monkeypatch):
+    """Given a column with no folder selected,
+    when on_open_folder is called,
+    then an error dialog is shown and open_in_os is never called."""
+    app = DupsApp(tk_root)
+    mock_open = Mock()
+    monkeypatch.setattr(gui_module, "open_in_os", mock_open)
+    mock_error = Mock()
+    monkeypatch.setattr(gui_module.messagebox, "showerror", mock_error)
+
+    app.on_open_folder(app.left)
+
+    mock_open.assert_not_called()
+    mock_error.assert_called_once()
+
+
+def test_on_open_folder_with_root_path_opens_that_folder(tk_root, tmp_path, monkeypatch):
+    """Given a column with a folder selected,
+    when on_open_folder is called,
+    then open_in_os is called with that folder's path."""
+    app = DupsApp(tk_root)
+    app.left.root_path = tmp_path
+    mock_open = Mock()
+    monkeypatch.setattr(gui_module, "open_in_os", mock_open)
+
+    app.on_open_folder(app.left)
+
+    mock_open.assert_called_once_with(tmp_path)
+
+
+def test_on_double_click_opens_file_under_cursor(tk_root, monkeypatch):
+    """Given a populated column and a double-click event resolving to a row,
+    when on_double_click is called,
+    then open_in_os is called with that row's absolute path."""
+    app = DupsApp(tk_root)
+    app.left.populate([_entry("a.txt", True)])
+    monkeypatch.setattr(app.left.tree, "identify_row", lambda y: "a.txt")
+    mock_open = Mock()
+    monkeypatch.setattr(gui_module, "open_in_os", mock_open)
+
+    app.on_double_click(app.left, SimpleNamespace(y=0))
+
+    mock_open.assert_called_once_with(Path("/tmp/a.txt"))
+
+
+def test_on_double_click_on_empty_area_does_nothing(tk_root, monkeypatch):
+    """Given a populated column and a double-click event resolving to no row,
+    when on_double_click is called,
+    then open_in_os is not called."""
+    app = DupsApp(tk_root)
+    app.left.populate([_entry("a.txt", True)])
+    monkeypatch.setattr(app.left.tree, "identify_row", lambda y: "")
+    mock_open = Mock()
+    monkeypatch.setattr(gui_module, "open_in_os", mock_open)
+
+    app.on_double_click(app.left, SimpleNamespace(y=10000))
+
+    mock_open.assert_not_called()
