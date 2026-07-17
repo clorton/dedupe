@@ -12,7 +12,8 @@ import hashlib
 
 import pytest
 
-from dups.hashing import _CHUNK_SIZE, hash_file
+import dups.hashing as hashing_module
+from dups.hashing import _CHUNK_SIZE, HashCache, hash_file
 
 
 def test_hash_file_identical_content_same_hash(tmp_path):
@@ -84,3 +85,75 @@ def test_hash_file_directory_raises_is_a_directory_error(tmp_path):
 
     with pytest.raises(IsADirectoryError):
         hash_file(directory)
+
+
+def test_hash_cache_returns_same_digest_as_hash_file(tmp_path):
+    """Given a file,
+    when hashed via HashCache.get_hash,
+    then the result matches calling hash_file directly."""
+    file_path = tmp_path / "a.txt"
+    file_path.write_bytes(b"cached content")
+
+    cache = HashCache()
+
+    assert cache.get_hash(file_path) == hash_file(file_path)
+
+
+def test_hash_cache_reuses_result_without_rehashing(tmp_path, monkeypatch):
+    """Given a path already hashed once by a HashCache,
+    when get_hash is called again for that same path,
+    then hash_file is not invoked a second time, yet the same digest is
+    still returned (the whole point of caching: avoid redundant disk reads
+    while trusting the file hasn't changed)."""
+    file_path = tmp_path / "a.txt"
+    file_path.write_bytes(b"cached content")
+
+    call_count = 0
+    original_hash_file = hashing_module.hash_file
+
+    def counting_hash_file(path, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return original_hash_file(path, **kwargs)
+
+    monkeypatch.setattr(hashing_module, "hash_file", counting_hash_file)
+
+    cache = HashCache()
+    first = cache.get_hash(file_path)
+    second = cache.get_hash(file_path)
+
+    assert call_count == 1
+    assert first == second
+
+
+def test_hash_cache_hashes_different_paths_independently(tmp_path):
+    """Given two different files with different content,
+    when each is hashed via the same HashCache,
+    then each gets its own correct digest rather than one clobbering the other."""
+    file_a = tmp_path / "a.txt"
+    file_b = tmp_path / "b.txt"
+    file_a.write_bytes(b"content a")
+    file_b.write_bytes(b"content b")
+
+    cache = HashCache()
+
+    assert cache.get_hash(file_a) == hash_file(file_a)
+    assert cache.get_hash(file_b) == hash_file(file_b)
+    assert cache.get_hash(file_a) != cache.get_hash(file_b)
+
+
+def test_hash_cache_stale_cached_value_is_returned_even_if_file_changes(tmp_path):
+    """Given a path hashed once and then modified on disk,
+    when get_hash is called again for that path,
+    then the cache returns the original (now stale) digest rather than
+    re-reading the file — this is the documented "files don't change while
+    the cache is in use" assumption, not a bug."""
+    file_path = tmp_path / "a.txt"
+    file_path.write_bytes(b"original content")
+
+    cache = HashCache()
+    original_digest = cache.get_hash(file_path)
+
+    file_path.write_bytes(b"changed content")
+
+    assert cache.get_hash(file_path) == original_digest

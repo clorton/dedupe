@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .comparator import ComparisonEntry, compare_directories
 from .file_ops import delete_files, move_files
+from .hashing import HashCache
 from .logging import logger
 from .scanner import scan_directory
 
@@ -103,6 +104,7 @@ class DupsApp:
         self.recurse_var = tk.BooleanVar(value=False)
         self.progress_var = tk.DoubleVar(value=0.0)
         self.status_var = tk.StringVar(value="")
+        self.hash_cache = HashCache()
 
         top_frame = ttk.Frame(root)
         top_frame.pack(fill="x", padx=8, pady=8)
@@ -185,7 +187,7 @@ class DupsApp:
                 self.root.update_idletasks()
 
         left_entries, right_entries = compare_directories(
-            left_scan, right_scan, on_progress=report_progress
+            left_scan, right_scan, on_progress=report_progress, cache=self.hash_cache
         )
         self.left.populate(left_entries)
         self.right.populate(right_entries)

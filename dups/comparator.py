@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .hashing import hash_file
+from .hashing import HashCache, hash_file
 from .logging import logger
 
 
@@ -33,6 +33,7 @@ def compare_directories(
     right: dict[str, Path],
     *,
     on_progress: Callable[[int, int], None] | None = None,
+    cache: HashCache | None = None,
 ) -> tuple[list[ComparisonEntry], list[ComparisonEntry]]:
     """Compare two scanned directories by file content and flag matches.
 
@@ -52,6 +53,11 @@ def compare_directories(
             after each file is hashed, so a caller (e.g. a GUI) can display
             progress. `files_to_hash` is fixed for the whole call; `files_hashed`
             counts up to it.
+        cache: If given, a `HashCache` used (and populated) instead of hashing
+            every candidate file directly. Passing the same cache across
+            repeated calls (e.g. successive GUI refreshes) skips re-hashing
+            paths already hashed, on the assumption their contents have not
+            changed.
 
     Returns:
         A tuple `(left_entries, right_entries)`, each a list of `ComparisonEntry`
@@ -76,12 +82,13 @@ def compare_directories(
     ]
     files_to_hash = len(left_to_hash) + len(right_to_hash)
     files_hashed = 0
+    hash_one = cache.get_hash if cache is not None else hash_file
 
     def hash_all(pairs: list[tuple[str, Path]]) -> dict[str, str]:
         nonlocal files_hashed
         hashes = {}
         for rel, path in pairs:
-            hashes[rel] = hash_file(path)
+            hashes[rel] = hash_one(path)
             files_hashed += 1
             if on_progress is not None:
                 on_progress(files_hashed, files_to_hash)

@@ -10,7 +10,9 @@ on large directory trees.
 from pathlib import Path
 
 import dups.comparator as comparator_module
+import dups.hashing as hashing_module
 from dups.comparator import compare_directories
+from dups.hashing import HashCache
 from dups.scanner import scan_directory
 
 
@@ -171,3 +173,85 @@ def test_compare_directories_without_on_progress_does_not_raise(tmp_path):
     (right_root / "a.txt").write_bytes(b"content")
 
     compare_directories(scan_directory(left_root), scan_directory(right_root))
+
+
+def _track_hash_file_calls(monkeypatch) -> list[Path]:
+    """Patch hash_file (in both dups.comparator and dups.hashing, since
+    HashCache.get_hash calls the latter) to record every path it's called with."""
+    hashed_paths: list[Path] = []
+    original_hash_file = hashing_module.hash_file
+
+    def tracking_hash_file(path, **kwargs):
+        hashed_paths.append(path)
+        return original_hash_file(path, **kwargs)
+
+    monkeypatch.setattr(hashing_module, "hash_file", tracking_hash_file)
+    monkeypatch.setattr(comparator_module, "hash_file", tracking_hash_file)
+    return hashed_paths
+
+
+def test_compare_directories_with_shared_cache_does_not_rehash_across_calls(
+    tmp_path, monkeypatch
+):
+    """Given a HashCache reused across two separate compare_directories calls
+    for the same underlying files (simulating a GUI refresh after e.g. a
+    delete elsewhere that doesn't touch these two files),
+    when compare_directories is called a second time with that cache,
+    then neither file is hashed again the second time."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "a.txt").write_bytes(b"shared content")
+    (right_root / "a.txt").write_bytes(b"shared content")
+
+    hashed_paths = _track_hash_file_calls(monkeypatch)
+    cache = HashCache()
+
+    compare_directories(scan_directory(left_root), scan_directory(right_root), cache=cache)
+    compare_directories(scan_directory(left_root), scan_directory(right_root), cache=cache)
+
+    assert hashed_paths == [left_root / "a.txt", right_root / "a.txt"]
+
+
+def test_compare_directories_without_cache_rehashes_every_call(tmp_path, monkeypatch):
+    """Given no cache is passed (the default),
+    when compare_directories is called twice for the same files,
+    then both files are hashed again on the second call, showing the
+    no-cache behavior differs from the shared-cache case above."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "a.txt").write_bytes(b"shared content")
+    (right_root / "a.txt").write_bytes(b"shared content")
+
+    hashed_paths = _track_hash_file_calls(monkeypatch)
+
+    compare_directories(scan_directory(left_root), scan_directory(right_root))
+    compare_directories(scan_directory(left_root), scan_directory(right_root))
+
+    assert hashed_paths == [
+        left_root / "a.txt",
+        right_root / "a.txt",
+        left_root / "a.txt",
+        right_root / "a.txt",
+    ]
+
+
+def test_compare_directories_with_cache_still_hashes_new_files(tmp_path, monkeypatch):
+    """Given a cache already populated from a prior call,
+    when compare_directories is called again with a newly added file,
+    then the new file is hashed while the previously-seen file is not."""
+    left_root, right_root = _make_dirs(tmp_path)
+    (left_root / "a.txt").write_bytes(b"shared content")
+    (right_root / "a.txt").write_bytes(b"shared content")
+
+    hashed_paths = _track_hash_file_calls(monkeypatch)
+    cache = HashCache()
+
+    compare_directories(scan_directory(left_root), scan_directory(right_root), cache=cache)
+
+    (left_root / "b.txt").write_bytes(b"new shared content")
+    (right_root / "b.txt").write_bytes(b"new shared content")
+
+    compare_directories(scan_directory(left_root), scan_directory(right_root), cache=cache)
+
+    assert hashed_paths.count(left_root / "a.txt") == 1
+    assert hashed_paths.count(right_root / "a.txt") == 1
+    assert hashed_paths.count(left_root / "b.txt") == 1
+    assert hashed_paths.count(right_root / "b.txt") == 1
