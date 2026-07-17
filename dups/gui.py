@@ -129,9 +129,13 @@ class DupsApp:
         chosen = filedialog.askdirectory(title=f"Select {column.title}")
         if not chosen:
             return
-        column.root_path = Path(chosen)
-        column.path_var.set(chosen)
-        logger.info("Selected %s: %s", column.title, chosen)
+        self.set_folder(column, Path(chosen))
+
+    def set_folder(self, column: DirectoryColumn, path: Path) -> None:
+        """Set `column`'s folder to `path` and update its display label."""
+        column.root_path = path
+        column.path_var.set(str(path))
+        logger.info("Selected %s: %s", column.title, path)
 
     def on_go(self) -> None:
         """Validate both folders are selected, then scan and compare them."""

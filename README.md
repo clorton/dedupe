@@ -24,6 +24,13 @@ uv sync
 uv run main.py
 ```
 
+Or, after `uv sync`, use the installed `dedupe` command, optionally passing
+starting folders for the left and right columns:
+
+```bash
+uv run dedupe [left-folder] [right-folder]
+```
+
 ## Test
 
 ```bash

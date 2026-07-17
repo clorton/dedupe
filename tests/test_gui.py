@@ -8,25 +8,10 @@ exactly what's selected in the tree, since these feed directly into
 destructive file operations.
 """
 
-import tkinter as tk
 from pathlib import Path
-
-import pytest
 
 from dups.comparator import ComparisonEntry
 from dups.gui import DirectoryColumn
-
-
-@pytest.fixture
-def tk_root():
-    """Given the test environment, provide a hidden Tk root window for widget tests."""
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"No display available for Tk: {error}")
-    root.withdraw()
-    yield root
-    root.destroy()
 
 
 def _entry(relative_path: str, has_match: bool) -> ComparisonEntry:
